@@ -50,6 +50,11 @@ jobs:
         run: |
           docker run --rm -v "$PWD":/prj vc6-docker bash /opt/vc/build-icd.sh
           cp build/out/3dfxogl.dll build/out/3dfxogl.map dist/
+
+      - name: Build gltest.exe
+        run: |
+          docker run --rm -v "$PWD":/prj vc6-docker bash /opt/vc/build-icd.sh gltest
+          cp build/out/gltest.exe dist/
           ls -la dist dist/trace
 
       - name: Show the DLL's version
@@ -86,3 +91,4 @@ jobs:
           files: |
             out/3dfxogl.dll
             out/3dfxogl.map
+            out/gltest.exe

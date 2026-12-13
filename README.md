@@ -70,6 +70,7 @@ Then, in this repository:
 docker run --rm -v "$(pwd)":/prj vc6-docker bash /opt/vc/build-icd.sh                        # -> build/out/3dfxogl.dll
 docker run --rm -v "$(pwd)":/prj -e EXTRA=/DICD_TRACE vc6-docker bash /opt/vc/build-icd.sh   # trace build
 docker run --rm -v "$(pwd)":/prj vc6-docker bash /opt/vc/build-icd.sh clean
+docker run --rm -v "$(pwd)":/prj vc6-docker bash /opt/vc/build-icd.sh gltest                 # -> build/out/gltest.exe
 # Apple Silicon: add --platform linux/amd64 after "run"
 ```
 
