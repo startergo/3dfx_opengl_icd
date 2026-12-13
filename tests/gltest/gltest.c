@@ -1698,6 +1698,112 @@ static void page_depthread(void)
     glClear(GL_DEPTH_BUFFER_BIT);
 }
 
+/* =====================================================================================================================
+** page 13: texture env combine (ARB_texture_env_combine, core in 1.3).  One quad per function, on a solid texture
+** T = (191, 128, 64, 128), the primary colour P = (32, 64, 128) and the environment colour C = (128, 64, 32); each
+** must come out as the specification's formula gives.  The last quad checks the alpha combiner through blending
+*/
+#define GL_COMBINE_ALPHA_               0x8572
+#define GL_ADD_SIGNED_                  0x8574
+#define GL_INTERPOLATE_                 0x8575
+#define GL_CONSTANT_                    0x8576
+#define GL_PRIMARY_COLOR_               0x8577
+#define GL_SOURCE0_RGB_                 0x8580
+#define GL_SOURCE0_ALPHA_               0x8588
+#define GL_OPERAND0_RGB_                0x8590
+#define GL_OPERAND0_ALPHA_              0x8598
+typedef struct { const char *name; GLenum fn, s0, o0, s1, o1, s2, o2; int r, g, b; } CombineCase;
+static const CombineCase g_combine[] = {
+    { "REPLACE     T",              GL_REPLACE,      GL_TEXTURE, GL_SRC_COLOR, 0, 0, 0, 0,                       191, 128,  64 },
+    { "MODULATE    T * P",          GL_MODULATE,     GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_, GL_SRC_COLOR, 0, 0, 24, 32, 32 },
+    { "ADD         T + P",          GL_ADD,          GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_, GL_SRC_COLOR, 0, 0, 223, 192, 192 },
+    { "ADD_SIGNED  T + P - 0.5",    GL_ADD_SIGNED_,  GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_, GL_SRC_COLOR, 0, 0, 95, 64, 64 },
+    { "INTERPOLATE T, P by C",      GL_INTERPOLATE_, GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_, GL_SRC_COLOR,
+                                                     GL_CONSTANT_, GL_SRC_COLOR,                                112,  80, 120 },
+    { "SUBTRACT    T - P",          GL_SUBTRACT_,    GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_, GL_SRC_COLOR, 0, 0, 159, 64, 0 },
+    { "SUBTRACT    (1-T) - P",      GL_SUBTRACT_,    GL_TEXTURE, GL_ONE_MINUS_SRC_COLOR, GL_PRIMARY_COLOR_, GL_SRC_COLOR, 0, 0,
+                                                                                                                 32,  63,  63 },
+    { "SUBTRACT    T - (1-C)",      GL_SUBTRACT_,    GL_TEXTURE, GL_SRC_COLOR, GL_CONSTANT_, GL_ONE_MINUS_SRC_COLOR, 0, 0,
+                                                                                                                 64,   0,   0 },
+    { "SUBTRACT    (1-T) - (1-P)",  GL_SUBTRACT_,    GL_TEXTURE, GL_ONE_MINUS_SRC_COLOR, GL_PRIMARY_COLOR_,
+                                                     GL_ONE_MINUS_SRC_COLOR, 0, 0,                                0,   0,  64 },
+};
+#define NCOMBINE ((int)(sizeof(g_combine) / sizeof(g_combine[0])))
+static void page_combine(void)
+{
+    static GLuint tex;
+    static GLubyte img[16 * 16 * 4];
+    static const GLfloat envColor[4] = { 128 / 255.0f, 64 / 255.0f, 32 / 255.0f, 128 / 255.0f };
+    const char *ext = (const char *)glGetString(GL_EXTENSIONS);
+    GLubyte px[4], bg[4];
+    int i, x, y, tol = fbtol() + 8;
+
+    ortho();
+    glDisable(GL_LIGHTING); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND);
+    if (g_ver < 13 && (ext == NULL || strstr(ext, "GL_ARB_texture_env_combine") == NULL)) {
+        if (g_checking) info("the driver reports %d.%d without GL_ARB_texture_env_combine: not tested", g_ver / 10, g_ver % 10);
+        return;
+    }
+    if (g_checking)
+        info("GL_ARB_texture_env_combine %s", ext != NULL && strstr(ext, "GL_ARB_texture_env_combine") ? "listed" : "not listed (1.3 core)");
+    for (i = 0; i < 16 * 16; i++) { img[i * 4] = 191; img[i * 4 + 1] = 128; img[i * 4 + 2] = 64; img[i * 4 + 3] = 128; }
+    if (tex == 0) glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 16, 16, 0, GL_RGBA, GL_UNSIGNED_BYTE, img);
+    glEnable(GL_TEXTURE_2D);
+    glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, envColor);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE_);
+    glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA_, GL_REPLACE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA_, GL_TEXTURE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA_, GL_SRC_ALPHA);
+    glColor3f(32 / 255.0f, 64 / 255.0f, 128 / 255.0f);
+    for (i = 0; i <= NCOMBINE; i++) {
+        const CombineCase *c = &g_combine[i < NCOMBINE ? i : 0];
+        x = 10 + (i % 5) * 80;
+        y = g_h - 90 - (i / 5) * 80;
+        if (i == NCOMBINE) {    /* alpha: SUBTRACT P.a (1) - T.a (0.5), blended over the background */
+            if (g_checking) readpx(x + 30, y + 30, bg);
+            glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA_, GL_SUBTRACT_);
+            glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA_, GL_PRIMARY_COLOR_);
+            glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA_, GL_SRC_ALPHA);
+            glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA_ + 1, GL_TEXTURE);
+            glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA_ + 1, GL_SRC_ALPHA);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glEnable(GL_BLEND);
+        }
+        glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB_, c->fn);
+        glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_RGB_, c->s0);
+        glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB_, c->o0);
+        if (c->s1) {
+            glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_RGB_ + 1, c->s1);
+            glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB_ + 1, c->o1);
+        }
+        if (c->s2) {
+            glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_RGB_ + 2, c->s2);
+            glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB_ + 2, c->o2);
+        }
+        if (g_checking && i < NCOMBINE && !noerr(c->name)) continue;
+        quad((float)x, (float)y, 60, 60);
+        if (!g_checking) continue;
+        readpx(x + 30, y + 30, px);
+        if (i < NCOMBINE)
+            check(nearc(px, c->r, c->g, c->b, tol), "%-28s (%d %d %d), want (%d %d %d)", c->name, px[0], px[1], px[2],
+                  c->r, c->g, c->b);
+        else
+            check(nearc(px, (191 + bg[0]) / 2, (128 + bg[1]) / 2, (64 + bg[2]) / 2, tol),
+                  "alpha SUBTRACT P.a - T.a = 0.5, blended: (%d %d %d), want (%d %d %d)", px[0], px[1], px[2],
+                  (191 + bg[0]) / 2, (128 + bg[1]) / 2, (64 + bg[2]) / 2);
+    }
+    glDisable(GL_BLEND);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    glDisable(GL_TEXTURE_2D);
+    glColor3f(1, 1, 1);
+    glerr();
+}
+
 static const Page g_pages[] = {
     { "driver",                         page_info },
     { "reading pixels back",            page_readback },
@@ -1711,6 +1817,7 @@ static const Page g_pages[] = {
     { "OpenGL 1.5",                     page_gl15 },
     { "video: a texture re-uploaded per frame", page_video },
     { "depth read-back",                page_depthread },
+    { "texture env combine",            page_combine },
 };
 #define NPAGES ((int)(sizeof(g_pages) / sizeof(g_pages[0])))
 static int g_page, g_runChecks = 1;

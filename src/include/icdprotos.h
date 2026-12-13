@@ -1061,6 +1061,7 @@ void __fastcall hwLoadColorAlphaCombineExt(__GLcontext *gc, GLint ca, GLint caMo
                                            GLint abMode, GLint ac, GLint acInvert, GLint ad, GLint adInvert);
 void __fastcall hwLoadTexAlphaCombineExt(__GLcontext *gc, GLint unit, GLint a, GLint aMode, GLint b, GLint bMode,
                                          GLint c, GLint cInvert, GLint d, GLint dInvert, GLint shift);
+void __fastcall hwLoadTexCombineInvertExt(__GLcontext *gc, GLint unit, GLint colorInvert, GLint alphaInvert);
 void __fastcall hwLoadTexColorCombineExt(__GLcontext *gc, GLint unit, GLint a, GLint aMode, GLint b, GLint bMode,
                                          GLint c, GLint cInvert, GLint d, GLint dInvert, GLint shift);
 void __fastcall hwLoadTexCombine(__GLcontext *gc, GLint unit, GLint rgbFunc, GLint rgbFactor);

@@ -11,7 +11,7 @@
 **   hardware   glBlendFuncSeparate, GL_MIRRORED_REPEAT, GL_TEXTURE_LOD_BIAS, GL_MULTISAMPLE
 **   CPU        transpose matrices, glMultiDraw*, glWindowPos*, GL_GENERATE_MIPMAP, buffer objects (1.5)
 **   accepted   state that is kept for glGet / glIsEnabled but not drawn: cube maps, GL_CLAMP_TO_BORDER (drawn as
-**              clamp to edge), sample coverage, DOT3 / SUBTRACT combine, the blend colour (nearest plain factor),
+**              clamp to edge), sample coverage, DOT3 combine (SUBTRACT too without the combine extension), the blend colour (nearest plain factor),
 **              GL_MIN / GL_MAX blending (drawn as add), the secondary colour, depth textures (as luminance),
 **              occlusion queries (1.5: everything counts as visible)
 ** The kept state is one set for the process, not per context.
@@ -209,8 +209,9 @@ GLint __fastcall hwTexMirrorMode(void)
 
 /* glTexEnv of what 1.3 / 1.4 add.  TRUE: done (or refused with an error).
 **   GL_TEXTURE_FILTER_CONTROL / GL_TEXTURE_LOD_BIAS (1.4): Glide's LOD bias of the unit's TMU
-**   GL_COMBINE_RGB / _ALPHA with GL_SUBTRACT or GL_DOT3_RGB(A) (1.3): the combine unit cannot do them; taken as
-**   GL_REPLACE / GL_MODULATE so the call succeeds */
+**   GL_COMBINE_RGB / _ALPHA with GL_DOT3_RGB(A) (1.3): the combine unit cannot do them; taken as GL_MODULATE so
+**   the call succeeds.  GL_SUBTRACT is drawn by the combine extension (Napalm; sst_combine.c), and taken as
+**   GL_REPLACE without it */
 GLboolean __fastcall __glTexEnvNewer(GLenum target, GLenum pname, __GLfloat v)
 {
     __GLcontext *gc = __glCurrentGC();
@@ -228,8 +229,32 @@ GLboolean __fastcall __glTexEnvNewer(GLenum target, GLenum pname, __GLfloat v)
             grTexLodBiasValue(gc->fx.tmuTexUnit[gc->fx.activeTexture], v);
         return GL_TRUE;
     }
+    /* ARB_texture_env_combine (1.3) over EXT_texture_env_combine, where the combine extension draws it
+    ** (sst_combine.c): GL_SUBTRACT, and GL_OPERAND2_RGB / _ALPHA as any operand (EXT: GL_SRC_ALPHA only).  The 1.1
+    ** glTexEnv functions (gl_tex.c, sst_tex.c) keep the EXT rules; these are stored here */
+    if (g_glVersion >= 13 && gc->hwcx.hasCombineExt && target == GL_TEXTURE_ENV && gc->beginMode != __GL_IN_BEGIN) {
+        __GLtextureEnvState *tes = (__GLtextureEnvState *)gc->state.texture.unit[gc->fx.activeTexture].env;
+        GLboolean taken = GL_TRUE;
+
+        if (pname == 0x8571 && e == 0x84E7)                 /* GL_COMBINE_RGB, GL_SUBTRACT */
+            tes->combineRGB = e;
+        else if (pname == 0x8572 && e == 0x84E7)            /* GL_COMBINE_ALPHA */
+            tes->combineAlpha = e;
+        else if (pname == 0x8592 && e >= GL_SRC_COLOR && e <= GL_ONE_MINUS_SRC_ALPHA && e != GL_SRC_ALPHA)
+            tes->operandRGB[2] = e;                         /* GL_OPERAND2_RGB */
+        else if (pname == 0x859A && e == GL_ONE_MINUS_SRC_ALPHA)
+            tes->operandAlpha[2] = e;                       /* GL_OPERAND2_ALPHA */
+        else
+            taken = GL_FALSE;
+        if (taken) {
+            gc->hwcx.unitTexture[gc->fx.activeTexture] = (void *)-1;    /* as sst_tex.c's glTexEnv */
+            gc->beginMode = __GL_NEED_VALIDATE;
+            gc->dirtyMask |= __GL_DIRTY_GENERIC;
+            return GL_TRUE;
+        }
+    }
     if (g_glVersion >= 13 && target == GL_TEXTURE_ENV && (pname == 0x8571 || pname == 0x8572)) {
-        if (e == 0x84E7) {                                  /* GL_SUBTRACT */
+        if (e == 0x84E7) {                                  /* GL_SUBTRACT without the combine extension */
             DISP(TexEnvi, PF_eei)(target, pname, GL_REPLACE);
             return GL_TRUE;
         }

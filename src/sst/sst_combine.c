@@ -105,6 +105,19 @@
         }                                                                   \
     }
 #define GL_CONSTANT_EXT_W GL_CONSTANT_EXT
+/* fix: GL_SUBTRACT (ARB_texture_env_combine / OpenGL 1.3), and the two operands' modes for arg0 - arg1: a and b the
+** arguments, am / bm their modes, inv the output inversion */
+#define GL_SUBTRACT_W       0x84E7
+#define IS_ONE_MINUS(op)    ((op) == GL_ONE_MINUS_SRC_COLOR || (op) == GL_ONE_MINUS_SRC_ALPHA)
+#define SUBTRACT_MODES(neg0, neg1, a, b, am, bm, inv)                       \
+    if ((neg0) && (neg1)) {                     /* (1-x0) - (1-x1) = x1 - x0 */ \
+        GLuint t_ = a; a = b; b = t_;                                       \
+        am = FMODE_X; bm = FMODE_NEGATIVE_X;                                \
+    } else if (neg1) {                          /* x0 - (1-x1) = 1 - ((1-x0) + (1-x1)) */ \
+        am = FMODE_ONE_MINUS_X; bm = FMODE_ONE_MINUS_X; inv = 1;            \
+    } else {                                    /* x0 - x1, (1-x0) - x1 */  \
+        am = (neg0) ? FMODE_ONE_MINUS_X : FMODE_X; bm = FMODE_NEGATIVE_X;   \
+    }
 #define SRC_ALPHA(src, x)                                                   \
     switch (src) {                                                          \
       case GL_CONSTANT_EXT_W: x = CMBX_TMU_CALPHA; break;                   \
@@ -198,6 +211,7 @@ void __fastcall __glSSTLoadCombineFunctionExt(__GLcontext *gc, int unused, int u
 {
     GLuint ca, cb, aa, cc, ab, ac, cam, aam, cbm, abm, cci, aci, cdi, cd, adi, ad;
     GLint ashift;
+    GLint cinv, ainv;                   /* fix: the output inversion of the SUBTRACT arms (GL_SUBTRACT) */
     GLint i;
     __GLtextureEnvState *envs[2];
     __GLtextureICD *tex[2];
@@ -218,6 +232,7 @@ void __fastcall __glSSTLoadCombineFunctionExt(__GLcontext *gc, int unused, int u
     }
     hwLoadColorAlphaCombineExt(gc, 0xf, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0);
     for (i = 0; i < 2; i++) {
+        hwLoadTexCombineInvertExt(gc, i, 0, 0);     /* fix: only the SUBTRACT arms below invert */
         if (!enabled[i]) {
             if (i != 0) {
                 hwLoadTexColorCombineExt(gc, i, CMBX_OTHER_TEXTURE_RGB, FMODE_X, CMBX_ZERO, FMODE_X, CMBX_ZERO, 1,
@@ -295,6 +310,7 @@ void __fastcall __glSSTLoadCombineFunctionExt(__GLcontext *gc, int unused, int u
                 break;
               case GL_COMBINE_EXT:
                 hwLoadTmuConstantColor(gc, i, PACK_ARGB(env->color));
+                cinv = ainv = 0;
                 switch (env->combineRGB) {
                   case GL_REPLACE:
                     SRC_RGB(env->sourceRGB[0], env->operandRGB[0], ca);
@@ -345,9 +361,22 @@ void __fastcall __glSSTLoadCombineFunctionExt(__GLcontext *gc, int unused, int u
                         cbm = FMODE_NEGATIVE_X; break;
                       default: cbm = FMODE_NEGATIVE_X; break;
                     }
-                    SRC_ALPHA(env->sourceRGB[2], cc);
-                    cci = 0;
+                    /* fix: the third operand as ARB_texture_env_combine allows it (EXT: GL_SRC_ALPHA only) */
+                    SRC_RGB(env->sourceRGB[2], env->operandRGB[2], cc);
+                    cci = IS_ONE_MINUS(env->operandRGB[2]) ? 1 : 0;
                     cd = CMBX_B; cdi = 0;
+                    break;
+                  case GL_SUBTRACT_W:
+                    /* fix: GL_SUBTRACT (ARB_texture_env_combine, 1.3): arg0 - arg1 as a + (-b) times 1.  The unit
+                    ** cannot negate 1 - x: x0 - (1 - x1) is 1 - ((1 - x0) + (1 - x1)) through the output inversion,
+                    ** and (1 - x0) - (1 - x1) is x1 - x0 (that inversion comes after the scale: with GL_RGB_SCALE 2
+                    ** or 4 the first form clamps differently) */
+                    SRC_RGB(env->sourceRGB[0], env->operandRGB[0], ca);
+                    SRC_RGB(env->sourceRGB[1], env->operandRGB[1], cb);
+                    SUBTRACT_MODES(IS_ONE_MINUS(env->operandRGB[0]), IS_ONE_MINUS(env->operandRGB[1]), ca, cb, cam,
+                                   cbm, cinv);
+                    cc = CMBX_ZERO; cci = 1;
+                    cd = CMBX_ZERO; cdi = 0;
                     break;
                 }
                 switch (env->combineAlpha) {
@@ -398,13 +427,22 @@ void __fastcall __glSSTLoadCombineFunctionExt(__GLcontext *gc, int unused, int u
                       default: abm = FMODE_NEGATIVE_X; break;
                     }
                     SRC_ALPHA(env->sourceAlpha[2], ac);
-                    aci = 0;
+                    aci = IS_ONE_MINUS(env->operandAlpha[2]) ? 1 : 0;      /* fix: as the RGB arm */
                     ad = CMBX_B; adi = 0;
+                    break;
+                  case GL_SUBTRACT_W:           /* fix: as the RGB arm */
+                    SRC_ALPHA(env->sourceAlpha[0], aa);
+                    SRC_ALPHA(env->sourceAlpha[1], ab);
+                    SUBTRACT_MODES(IS_ONE_MINUS(env->operandAlpha[0]), IS_ONE_MINUS(env->operandAlpha[1]), aa, ab,
+                                   aam, abm, ainv);
+                    ac = CMBX_ZERO; aci = 1;
+                    ad = CMBX_ZERO; adi = 0;
                     break;
                 }
                 ashift = (GLint)env->alphaScale >> 1;
                 hwLoadTexColorCombineExt(gc, i, ca, cam, cb, cbm, cc, cci, cd, cdi, (GLint)env->rgbScale >> 1);
                 hwLoadTexAlphaCombineExt(gc, i, aa, aam, ab, abm, ac, aci, ad, adi, ashift);
+                hwLoadTexCombineInvertExt(gc, i, cinv, ainv);
                 break;
               case GL_DECAL:
                 if (fmt == GL_RGBA)

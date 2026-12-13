@@ -265,6 +265,8 @@ void __fastcall hwBuildGetStrings(__GLcontext *gc)
         ** well under the 1024 bytes of its buffer */
         if (g_glVersion >= 13) {
             q += sprintf(q, "GL_ARB_transpose_matrix GL_ARB_texture_env_add ");
+            if (gc->hwcx.hasCombineExt)         /* every mode of it but none missing: SUBTRACT included */
+                q += sprintf(q, "GL_ARB_texture_env_combine ");
             if (gc->hwcx.hasTBuffer)
                 q += sprintf(q, "GL_ARB_multisample ");
         }
@@ -281,7 +283,8 @@ void __fastcall hwBuildGetStrings(__GLcontext *gc)
         ** games that refuse to start without the names */
         s = hwRegOrEnvString("FX_GL_FAKE_EXTENSIONS");
         if (g_glVersion >= 13 && s != NULL && *s == '1')
-            q += sprintf(q, "GL_ARB_texture_env_combine GL_ARB_texture_cube_map GL_ARB_texture_env_dot3 ");
+            q += sprintf(q, "%sGL_ARB_texture_cube_map GL_ARB_texture_env_dot3 ",
+                         gc->hwcx.hasCombineExt ? "" : "GL_ARB_texture_env_combine ");
         if (gc->hwcx.hasAlphaBlendExt)
             q += sprintf(q, "GL_EXT_blend_subtract GL_NV_blend_square ");
         q += sprintf(q, "GL_EXT_clip_volume_hint GL_EXT_compiled_vertex_array GL_EXT_packed_pixels "

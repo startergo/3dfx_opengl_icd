@@ -94,6 +94,19 @@ void __fastcall hwLoadColorAlphaCombineExt(__GLcontext *gc, GLint ca, GLint caMo
     }
 }
 
+/* fix: the invert arguments of the TMU colour / alpha combine-extension records (slot 10, left 0 by the original):
+** the output inversion GL_SUBTRACT needs for x0 - (1 - x1) (sst_combine.c) */
+void __fastcall hwLoadTexCombineInvertExt(__GLcontext *gc, GLint unit, GLint colorInvert, GLint alphaInvert)
+{
+    if (gc->fx.tmuTexUnit[unit] == 0) {
+        GRX_SET(__GL_GRX_TMU0_COLOR_COMBINE, 10, colorInvert);
+        GRX_SET(__GL_GRX_TMU0_ALPHA_COMBINE, 10, alphaInvert);
+    } else {
+        GRX_SET(__GL_GRX_TMU1_COLOR_COMBINE, 10, colorInvert);
+        GRX_SET(__GL_GRX_TMU1_ALPHA_COMBINE, 10, alphaInvert);
+    }
+}
+
 /* 69017110 -- hwLoadTexColorCombineExt: load the texture colour combine-extension record (a .. shift; the record's
 ** word 0 is the TMU, invert stays) of the TMU GL unit `unit` feeds; a change reloads that TMU's alpha combine too */
 void __fastcall hwLoadTexColorCombineExt(__GLcontext *gc, GLint unit, GLint a, GLint aMode, GLint b, GLint bMode, GLint c,
