@@ -998,7 +998,9 @@ void __stdcall __glim_ClearDepth(GLclampd z)
 	(gc->fx.zPrecision32 || gc->fx.zPrecision16) && gc->fx.fullscreen) {
 	gc->fx.zPrecision32 = 0;
 	gc->fx.zPrecision16 = 0;
-	if (gc->fx.lastDepthFunc != gc->fx.depthDirection) {
+	/* fix: the original reset the depth function and the viewport only when glDepthFunc was not the split's
+	** direction; with glDepthFunc(GL_LEQUAL) everything drawn afterwards stayed in half the depth range */
+	{
 	    /* glDepthFunc (6901cca0, __stdcall: the depthDirection load in ECX is only the compare) */
 	    __glsstim_DepthFunc(gc->fx.lastDepthFunc);
 	    ((void (__fastcall *)(__GLcontext *)) hwFlushGrState)(gc);

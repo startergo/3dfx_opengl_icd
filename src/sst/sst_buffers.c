@@ -365,6 +365,9 @@ GLubyte __fastcall hwBufferResize(__GLbufferHeadICD *buf, GLuint edx_unused, GLu
     return 1;
 }
 
+extern GLint __glDepthReadSplit;
+extern GLenum __glDepthReadDirection;
+
 /* 6905fbe0 (size 488) -- hwReadPixels: glReadPixels after the argument checks */
 void __fastcall hwReadPixels(__GLcontext *gc, GLint x, GLint y, GLsizei width, GLsizei height, GLenum format,
                              GLenum type, GLvoid *pixels)
@@ -380,10 +383,16 @@ void __fastcall hwReadPixels(__GLcontext *gc, GLint x, GLint y, GLsizei width, G
     db = &dp->depthBuffer;
     dprocs = (SstDrawProcs *)db->private_;
     if (format == GL_DEPTH_COMPONENT) {
+        /* fix: the readers learn how the depth values already drawn are laid out (gl_pxapi.c depthToGL) */
+        __glDepthReadSplit = gc->fx.fullscreen &&
+            ((gc->modes.depthBits > 16 && gc->fx.zPrecision32) || (gc->modes.depthBits == 16 && gc->fx.zPrecision16));
+        __glDepthReadDirection = gc->fx.depthDirection;
         if ((gc->fx.zPrecision32 || gc->fx.zPrecision16) && gc->fx.fullscreen) {
             gc->fx.zPrecision32 = 0;
             gc->fx.zPrecision16 = 0;
-            if (gc->fx.lastDepthFunc != gc->fx.depthDirection) {
+            /* fix: the original reset the depth function and the viewport only when glDepthFunc was not the split's
+            ** direction; with glDepthFunc(GL_LEQUAL) everything drawn afterwards stayed in half the depth range */
+            {
                 GLdouble f;
 
                 __glsstim_DepthFunc(gc->fx.lastDepthFunc);
@@ -416,6 +425,7 @@ void __fastcall hwReadPixels(__GLcontext *gc, GLint x, GLint y, GLsizei width, G
         (*gc->buffers.lockBuffers)(gc, mask);
     }
     __glGenericPickReadPixels(gc, &spanInfo);
+    __glDepthReadSplit = 0;
     if (drawableLock) {
         (*dprocs->unlock)(db, dp);
     } else {

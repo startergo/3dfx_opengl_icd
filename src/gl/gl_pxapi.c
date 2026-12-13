@@ -116,6 +116,27 @@ void __fastcall __glSpanRenderDepthUint2(__GLcontext *gc, __GLpixelSpanInfoICD *
     spanInfo->startRow = itop;
 }
 
+/* fix: a value of the hardware depth buffer as the GL's 0..1.  In fullscreen with FX_GL_16BPP_ZPRECISION /
+** FX_GL_32BPP_ZPRECISION on (the default) each frame is drawn into one half of the hardware range, the upper half
+** inverted every other frame (gc->fx.depthDirection, see __glim_DepthRange and the clear in sst_buffers.c); the
+** readers gave that half's value: a quad at 0.25 read back as 0.125, or as 0.875 on the inverted frames.  The first
+** depth read turns the split off for good (hwReadPixels): only what was drawn before it is in the split */
+GLint __glDepthReadSplit;          /* set by hwReadPixels (sst_buffers.c) around the read: the split was on */
+GLenum __glDepthReadDirection;     /* and its direction then */
+
+static __GLfloat __fastcall depthToGL(__GLcontext *gc, GLuint z, __GLfloat oneOverScale)
+{
+    __GLfloat d = z * oneOverScale;
+
+    (void)gc;
+    if (__glDepthReadSplit) {           /* hwReadPixels turns the split off before reading: its state from before */
+        if (__glDepthReadDirection == GL_GEQUAL) d = __GL_ONE_F - d;
+        d = d + d;
+        if (d > __GL_ONE_F) d = __GL_ONE_F;
+    }
+    return d;
+}
+
 /* 69085930 -- __glSpanReadDepth */
 void __fastcall __glSpanReadDepth(__GLcontext *gc, __GLpixelSpanInfoICD *spanInfo, GLvoid *span)
 {
@@ -136,9 +157,8 @@ void __fastcall __glSpanReadDepth(__GLcontext *gc, __GLpixelSpanInfoICD *spanInf
     oneOverScale = __GL_ONE_F / (GLuint)(gc->depthBuffer.scale >> DEPTH_FRACBITS(gc));
 
     for (i=0; i<width; i++) {
-        *spanData++ =
-            (*(__GLdepthFetchProc)gc->depthBuffer.fetch)(&(gc->depthBuffer), readX, readY) *
-            oneOverScale;
+        *spanData++ = depthToGL(gc,
+            (*(__GLdepthFetchProc)gc->depthBuffer.fetch)(&(gc->depthBuffer), readX, readY), oneOverScale);
         skipCount = *pixelArray++;
         readX += skipCount;
     }
@@ -161,9 +181,8 @@ void __fastcall __glSpanReadDepth2(__GLcontext *gc, __GLpixelSpanInfoICD *spanIn
     oneOverScale = __GL_ONE_F / (GLuint)(gc->depthBuffer.scale >> DEPTH_FRACBITS(gc));
 
     for (i=0; i<width; i++) {
-        *spanData++ =
-            (*(__GLdepthFetchProc)gc->depthBuffer.fetch)(&(gc->depthBuffer), readX, readY) *
-            oneOverScale;
+        *spanData++ = depthToGL(gc,
+            (*(__GLdepthFetchProc)gc->depthBuffer.fetch)(&(gc->depthBuffer), readX, readY), oneOverScale);
         readX++;
     }
 }
@@ -177,7 +196,9 @@ void __fastcall __glSpanReadDepthUint(__GLcontext *gc, __GLpixelSpanInfoICD *spa
     GLint readY, readX;
     GLshort *pixelArray;
     GLint skipCount;
-    GLint shiftAmt = 32 - DEPTH_FRACBITS(gc) - DEPTH_WGL(gc)->depth;
+    /* fix: the original shifted the fetched value left by 32 - fraction bits - the buffer's depth, 0 with the 24-bit
+    ** depth in a 32-bit word: 0.5 read as about 0.004.  Now the float readers' value (depthToGL), scaled to 32 bits */
+    __GLfloat oneOverScale = __GL_ONE_F / (GLuint)(gc->depthBuffer.scale >> DEPTH_FRACBITS(gc));
 
     width = spanInfo->width;
     spanData = (GLuint*) span;
@@ -187,9 +208,9 @@ void __fastcall __glSpanReadDepthUint(__GLcontext *gc, __GLpixelSpanInfoICD *spa
     readX = (GLint) spanInfo->readX;
 
     for (i=0; i<width; i++) {
-        *spanData++ =
-            (*(__GLdepthFetchProc)gc->depthBuffer.fetch)(&(gc->depthBuffer), readX, readY) <<
-            shiftAmt;
+        *spanData++ = (GLuint)((GLdouble)depthToGL(gc,
+            (*(__GLdepthFetchProc)gc->depthBuffer.fetch)(&(gc->depthBuffer), readX, readY), oneOverScale) *
+            4294967295.0);
         skipCount = *pixelArray++;
         readX += skipCount;
     }
@@ -202,7 +223,9 @@ void __fastcall __glSpanReadDepthUint2(__GLcontext *gc, __GLpixelSpanInfoICD *sp
     GLint width;
     GLuint *spanData;
     GLint readY, readX;
-    GLint shiftAmt = 32 - DEPTH_FRACBITS(gc) - DEPTH_WGL(gc)->depth;
+    /* fix: the original shifted the fetched value left by 32 - fraction bits - the buffer's depth, 0 with the 24-bit
+    ** depth in a 32-bit word: 0.5 read as about 0.004.  Now the float readers' value (depthToGL), scaled to 32 bits */
+    __GLfloat oneOverScale = __GL_ONE_F / (GLuint)(gc->depthBuffer.scale >> DEPTH_FRACBITS(gc));
 
     width = spanInfo->width;
     spanData = (GLuint*) span;
@@ -211,9 +234,9 @@ void __fastcall __glSpanReadDepthUint2(__GLcontext *gc, __GLpixelSpanInfoICD *sp
     readX = (GLint) spanInfo->readX;
 
     for (i=0; i<width; i++) {
-        *spanData++ =
-            (*(__GLdepthFetchProc)gc->depthBuffer.fetch)(&(gc->depthBuffer), readX, readY) <<
-            shiftAmt;
+        *spanData++ = (GLuint)((GLdouble)depthToGL(gc,
+            (*(__GLdepthFetchProc)gc->depthBuffer.fetch)(&(gc->depthBuffer), readX, readY), oneOverScale) *
+            4294967295.0);
         readX++;
     }
 }
