@@ -47,3 +47,36 @@ EXTRA=/DICD_TRACE tools/vc6build.sh all        # trace build: logs each step to 
 ```
 
 Run `clean` before switching between the normal and the trace build.
+
+<details>
+<summary><b>Building with Docker instead (Linux or macOS, nothing to copy by hand)</b></summary>
+
+[startergo/vc6-docker](https://github.com/startergo/vc6-docker) has every tool listed above under Wine, each fetched
+from archive.org and MD5-checked: the Visual C++ 6.0 RTM compiler (Enterprise CD1, build 8168), Visual C++ 4.2's
+compiler and headers for Texus, the Win32 SDK of August 1996 (RC.EXE 4.00 and the KERNEL32 / USER32 / GDI32 /
+ADVAPI32 import libraries), the Windows 98 DDK's MSVCRT.LIB, and the DirectX 6.0 SDK's DXGUID.LIB. Build its image
+once:
+
+```bash
+git clone https://github.com/startergo/vc6-docker.git
+cd vc6-docker
+docker build . --tag vc6-docker
+# Apple Silicon: docker buildx build --platform linux/amd64 --load . --tag vc6-docker
+```
+
+Then, in this repository:
+
+```bash
+docker run --rm -v "$(pwd)":/prj vc6-docker bash /opt/vc/build-icd.sh                        # -> build/out/3dfxogl.dll
+docker run --rm -v "$(pwd)":/prj -e EXTRA=/DICD_TRACE vc6-docker bash /opt/vc/build-icd.sh   # trace build
+docker run --rm -v "$(pwd)":/prj vc6-docker bash /opt/vc/build-icd.sh clean
+# Apple Silicon: add --platform linux/amd64 after "run"
+```
+
+`build-icd.sh` runs `build/makefile.vc6` with NMAKE and hands it the image's import libraries and VC 4.2 compiler
+(`TLIB`, `TXCC`, `VC42INC`), so `toolchain/` and `tools/vc6build.sh` stay as they are. Built from the commit of the
+3dfx Wide driver v1.6 release, the DLL matches the released `3dfxogl.dll` in size, sections and imports (hints
+included); 33 bytes differ: the time stamps, the checksum, the Rich header's key, and the order of two loads in
+`PickSpanModifiers`.
+
+</details>

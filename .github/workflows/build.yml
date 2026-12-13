@@ -1,0 +1,88 @@
+name: Build 3dfxOGL.dll
+
+# The RE-ICD (build/out/3dfxogl.dll) and its trace build, made with build/makefile.vc6 by VC6 RTM under Wine in the
+# vc6-docker image (https://github.com/startergo/vc6-docker), which carries the toolchain the README lists. The image
+# is built from its Dockerfile in each run; its layers are kept in this repository's Actions cache, so only the first
+# run downloads the toolchain (from archive.org and SourceForge, each file MD5-checked).
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out vc6-docker
+        uses: actions/checkout@v4
+        with:
+          repository: startergo/vc6-docker
+          ref: main
+          path: .vc6-docker
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the vc6-docker image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: .vc6-docker
+          tags: vc6-docker
+          load: true
+          cache-from: type=gha,scope=vc6-docker
+          cache-to: type=gha,scope=vc6-docker,mode=max
+
+      - name: Build 3dfxogl.dll (trace build)
+        run: |
+          docker run --rm -v "$PWD":/prj -e EXTRA=/DICD_TRACE vc6-docker bash /opt/vc/build-icd.sh
+          mkdir -p dist/trace && cp build/out/3dfxogl.dll dist/trace/
+          docker run --rm -v "$PWD":/prj vc6-docker bash /opt/vc/build-icd.sh clean
+
+      - name: Build 3dfxogl.dll
+        run: |
+          docker run --rm -v "$PWD":/prj vc6-docker bash /opt/vc/build-icd.sh
+          cp build/out/3dfxogl.dll build/out/3dfxogl.map dist/
+          ls -la dist dist/trace
+
+      - name: Show the DLL's version
+        run: |
+          python3 - dist/3dfxogl.dll <<'EOF'
+          import re, sys
+          b = open(sys.argv[1], 'rb').read().decode('utf-16-le', errors='ignore')
+          m = re.search(r'FileVersion\x00+([^\x00]+)', b)
+          print('3dfxogl.dll', m.group(1) if m else '(no version resource)')
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 3dfxogl
+          path: dist/
+          if-no-files-found: error
+
+  # Only this job, and only for a v* tag, gets a token that can write (the release).
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: 3dfxogl
+          path: out
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/3dfxogl.dll
+            out/3dfxogl.map
