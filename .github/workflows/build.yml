@@ -11,6 +11,13 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: >-
+          Tag to cut the release from, e.g. v1.0.0.0763. Created at the dispatched commit if it does not exist
+          yet. Leave empty to only build.
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -72,10 +79,11 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # Only this job, and only for a v* tag, gets a token that can write (the release).
+  # Only this job gets a token that can write (the release): for a v* tag push, or for a manual dispatch that names a
+  # tag (created at the dispatched commit if it does not exist yet).
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -88,6 +96,8 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
           files: |
             out/3dfxogl.dll
             out/3dfxogl.map
