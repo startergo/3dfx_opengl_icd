@@ -1836,6 +1836,69 @@ static void page_combine(void)
     glerr();
 }
 
+/* =====================================================================================================================
+** page 14: multisample (the 3dfx T-buffer, 2x) and the sample coverage of OpenGL 1.3.  Last: once on, the samples
+** stay on (wglSetMultisample3DFX reopens the screen with them).  With one chip the two samples are its two buffers,
+** drawn as two passes; coverage 0.5 writes the first, inverted the second.  Each quad is read back with coverage off,
+** when the colour buffer is the first sample's again.  3dfx's Glide draws the T-buffer write mask with 4 samples
+** only (two chips): with 2 the coverage cases are shown, not checked.
+*/
+typedef BOOL (WINAPI *PFN_setMultisample)(int);
+typedef void (APIENTRY *PFN_coverage)(GLclampf, GLboolean);
+#define GL_SAMPLE_COVERAGE_             0x80A0
+static void page_tbuffer(void)
+{
+    static const struct { GLfloat value; GLboolean invert; int drawn; const char *what; } cases[] = {
+        { 1.0f, GL_FALSE, 1, "coverage 1: both samples" },
+        { 0.5f, GL_FALSE, 1, "coverage 0.5: the first sample" },
+        { 0.5f, GL_TRUE,  0, "coverage 0.5 inverted: the second sample only" },
+        { 0.0f, GL_FALSE, 0, "coverage 0: no sample" },
+    };
+    PFN_setMultisample setms = (PFN_setMultisample)getproc("wglSetMultisample3DFX");
+    PFN_coverage coverage = (PFN_coverage)getproc("glSampleCoverage");
+    GLubyte px[4];
+    GLint n[2];
+    int i, y = g_h - 140;
+
+    ortho();
+    glDisable(GL_LIGHTING); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_TEXTURE_2D);
+    if (setms == NULL || !setms(1)) {
+        if (g_checking) info("no 2x T-buffer here (wglSetMultisample3DFX): not tested");
+        return;
+    }
+    glEnable(GL_MULTISAMPLE_);
+    n[0] = n[1] = -1;
+    glGetIntegerv(GL_SAMPLE_BUFFERS_, n); glGetIntegerv(GL_SAMPLES_, n + 1);
+    glColor3f(1, 0, 1); quad(10, (float)(y + 60), 50, 50);     /* both samples: drawn antialiased */
+    if (g_checking) {
+        info("2x T-buffer on: GL_SAMPLE_BUFFERS %d, GL_SAMPLES %d", n[0], n[1]);
+        readpx(35, y + 85, px);
+        check(nearc(px, 255, 0, 255, fbtol()), "a quad with both samples (%d %d %d)", px[0], px[1], px[2]);
+    }
+    if (coverage == NULL) {
+        if (g_checking) info("glSampleCoverage is not handed out (driver reports %d.%d)", g_ver / 10, g_ver % 10);
+        return;
+    }
+    glColor3f(0, 0, 0); quad(10, (float)y, 4 * 60, 50);       /* a black ground in both samples */
+    for (i = 0; i < 4; i++) {
+        glEnable(GL_SAMPLE_COVERAGE_);
+        coverage(cases[i].value, cases[i].invert);
+        glColor3f(1, 1, 0); quad((float)(10 + i * 60), (float)y, 50, 50);
+        glDisable(GL_SAMPLE_COVERAGE_);
+        if (!g_checking) continue;
+        readpx(35 + i * 60, y + 25, px);
+        if (n[1] < 4)
+            info("  %s: (%d %d %d) - the mask needs 4 samples (Glide)", cases[i].what, px[0], px[1], px[2]);
+        else
+            check(cases[i].drawn ? nearc(px, 255, 255, 0, fbtol()) : nearc(px, 0, 0, 0, fbtol()),
+                  "%s: %s (%d %d %d)", cases[i].what, cases[i].drawn ? "drawn" : "not in the first sample", px[0],
+                  px[1], px[2]);
+    }
+    coverage(1.0f, GL_FALSE);
+    glColor3f(1, 1, 1);
+    glerr();
+}
+
 static const Page g_pages[] = {
     { "driver",                         page_info },
     { "reading pixels back",            page_readback },
@@ -1850,6 +1913,7 @@ static const Page g_pages[] = {
     { "video: a texture re-uploaded per frame", page_video },
     { "depth read-back",                page_depthread },
     { "texture env combine",            page_combine },
+    { "multisample: T-buffer and sample coverage", page_tbuffer },
 };
 #define NPAGES ((int)(sizeof(g_pages) / sizeof(g_pages[0])))
 static int g_page, g_runChecks = 1;

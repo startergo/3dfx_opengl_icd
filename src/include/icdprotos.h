@@ -1062,6 +1062,8 @@ void __fastcall hwLoadColorAlphaCombineExt(__GLcontext *gc, GLint ca, GLint caMo
 void __fastcall hwLoadTexAlphaCombineExt(__GLcontext *gc, GLint unit, GLint a, GLint aMode, GLint b, GLint bMode,
                                          GLint c, GLint cInvert, GLint d, GLint dInvert, GLint shift);
 extern GLint g_queryUncounted;  /* gl_newer.c: the running occlusion query misses pixels */
+extern GLuint g_tbufferMask;    /* gl_newer.c: glTBufferMask3DFX's mask */
+void __fastcall __glTBufferApply(__GLcontext *gc);  /* gl_newer.c: the T-buffer write mask with sample coverage */
 void __fastcall hwLoadTexCombineInvertExt(__GLcontext *gc, GLint unit, GLint colorInvert, GLint alphaInvert);
 void __fastcall hwLoadTexColorCombineExt(__GLcontext *gc, GLint unit, GLint a, GLint aMode, GLint b, GLint bMode,
                                          GLint c, GLint cInvert, GLint d, GLint dInvert, GLint shift);

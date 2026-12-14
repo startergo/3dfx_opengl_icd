@@ -48,6 +48,7 @@ BOOL WINAPI wglSetMultisample3DFX(int samples)
     hwnd = GC_imports_wscx(gc)->window->hwnd;
     wglGlideLose(hwnd);
     wglGlideRestore(hwnd);
+    __glTBufferApply(gc);                       /* the reopened screen writes every buffer: the masks again */
 done:
     return TRUE;
 }
@@ -57,8 +58,8 @@ void APIENTRY glTBufferMask3DFX_impl(GLuint mask)
 {
     __GLcontext *gc = __glCurrentGC();
     if (__glCurrentGC()->beginMode == 1) {      /* __GL_SETUP_NOT_IN_BEGIN: a second fetch */ __glSetError(GL_INVALID_OPERATION); return; }
-    if (gc->hwcx.hasTBuffer && !gc->hwcx.windowed && gc->fx.numSamples != 0)
-        ((GCfn_tbufmask)gc->hwcx.grTBufferWriteMaskExt)(mask);
+    g_tbufferMask = mask;
+    __glTBufferApply(gc);                       /* with the sample coverage of OpenGL 1.3 on top (gl_newer.c) */
 }
 
 /* 69014840 -- is any entry of a 3x256 WORD ramp non-zero? */

@@ -8,10 +8,11 @@
 ** compression, fog coordinates, point parameters, the blend equation) gets its core name in wglGetProcAddressTable.
 **
 ** Three kinds of feature (knownBugs.txt has the list per version):
-**   hardware   glBlendFuncSeparate, GL_MIRRORED_REPEAT, GL_TEXTURE_LOD_BIAS, GL_MULTISAMPLE
+**   hardware   glBlendFuncSeparate, GL_MIRRORED_REPEAT, GL_TEXTURE_LOD_BIAS, GL_MULTISAMPLE, sample coverage (the
+**              T-buffer's write mask, with 4 samples: two chips)
 **   CPU        transpose matrices, glMultiDraw*, glWindowPos*, GL_GENERATE_MIPMAP, buffer objects (1.5)
 **   accepted   state that is kept for glGet / glIsEnabled but not drawn: cube maps, GL_CLAMP_TO_BORDER (drawn as
-**              clamp to edge), sample coverage, DOT3 combine (SUBTRACT too without the combine extension), the blend colour (nearest plain factor),
+**              clamp to edge), alpha to coverage, DOT3 combine (SUBTRACT too without the combine extension), the blend colour (nearest plain factor),
 **              GL_MIN / GL_MAX blending (drawn as add), the secondary colour, depth textures (as luminance)
 **   chip       occlusion queries (1.5): its pixel counter, or everything visible where the counter misses pixels
 ** The kept state is one set for the process, not per context.
@@ -62,6 +63,29 @@ static GLfloat   s_secondary[4] = { 0, 0, 0, 1 };
 static GLfloat   s_lodBias[__GL_NUM_TEXTURE_UNITS];
 static GLenum    s_genMipHint = GL_DONT_CARE;
 static GLboolean bufGet(GLenum sq, GLint *out);
+GLuint g_tbufferMask = 0xffffffff;      /* glTBufferMask3DFX's (wglext3dfx.c) */
+
+/* ---- the T-buffer's write mask: GL_3DFX_multisample's, with OpenGL 1.3's sample coverage on top ----------------
+** The samples of a pixel are the T-buffer's buffers (2 with one chip: its two passes; 4 with two), so the write mask
+** is the coverage mask: value v writes round(v x samples) of them, the lowest first - inverted, the others.  With
+** GL_SAMPLE_COVERAGE and GL_MULTISAMPLE on it is ANDed into glTBufferMask3DFX's; Glide puts it into the command FIFO
+** (grTBufferWriteMaskExt: buffer addresses, AA offsets and chip mask), so it holds for what is drawn after it.
+** 3dfx's Glide (Voodoo5 driver 1.04, glide3x.dll grTBufferWriteMaskExt at 10013730) returns at once with fewer than 4
+** samples: with one chip's 2 the mask - glTBufferMask3DFX's too - is not drawn, and the coverage stays state only. */
+void __fastcall __glTBufferApply(__GLcontext *gc)
+{
+    GLuint n = gc->fx.numSamples, mask = g_tbufferMask;
+
+    if (!gc->hwcx.hasTBuffer || gc->hwcx.windowed || n == 0 || n > 8)
+        return;
+    if (g_glVersion >= 13 &&
+        (s_enables & (NE_SAMPLE_COVERAGE | NE_MULTISAMPLE)) == (NE_SAMPLE_COVERAGE | NE_MULTISAMPLE)) {
+        GLuint all = (1u << n) - 1, k = (GLuint)(s_sampleCoverage * (GLfloat)n + 0.5f);
+        GLuint cover = k >= n ? all : (1u << k) - 1;
+        mask &= s_sampleInvert ? ~cover & all : cover;
+    }
+    ((GCfn_tbufmask)gc->hwcx.grTBufferWriteMaskExt)(mask);
+}
 
 /* ---- glEnable / glDisable / glIsEnabled --------------------------------------------------------------------------
 ** TRUE: the cap was one of the newer ones and is done.  GL_MULTISAMPLE is passed on as the 3dfx multisample cap
@@ -89,6 +113,8 @@ GLboolean __fastcall __glEnableNewer(__GLcontext *gc, GLenum *cap, GLboolean on)
     if (bit == 0)
         return GL_FALSE;
     if (on) s_enables |= bit; else s_enables &= ~bit;
+    if (bit == NE_SAMPLE_COVERAGE || bit == NE_MULTISAMPLE)
+        __glTBufferApply(gc);
     if (bit == NE_MULTISAMPLE) {
         *cap = 0x86b2;                                      /* the 3dfx multisample cap of the hardware path */
         return GL_FALSE;
@@ -438,8 +464,11 @@ static void APIENTRY newer_BlendColor(GLclampf r, GLclampf g, GLclampf b, GLclam
 /* ---- multisample ---- */
 static void APIENTRY newer_SampleCoverage(GLclampf value, GLboolean invert)
 {
-    s_sampleCoverage = value < 0 ? 0 : value > 1 ? 1 : value;      /* kept; the T-buffer has no coverage mask */
+    __GLcontext *gc = __glCurrentGC();
+    if (gc->beginMode == 1) { __glSetError(GL_INVALID_OPERATION); return; }
+    s_sampleCoverage = value < 0 ? 0 : value > 1 ? 1 : value;
     s_sampleInvert = (GLboolean)(invert != 0);
+    __glTBufferApply(gc);                                           /* the write mask, when coverage is on */
 }
 
 /* ---- transpose matrices (1.3) ---- */
