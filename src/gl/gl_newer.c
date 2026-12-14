@@ -883,14 +883,18 @@ static void APIENTRY newer_GetBufferPointerv(GLenum target, GLenum pname, GLvoid
 ** alpha, stencil and depth tests, written or not (a colour mask off still counts).  glBeginQuery clears the counters
 ** through the command FIFO (grReset: nopCMD, in order with the drawing, no wait); glEndQuery waits for the chip
 ** (grFinish) and reads the counter: one wait a query.  The counter has 24 bits.  Where it misses pixels the result is
-** the old one, every pixel of the viewport passed, so what a game tests is drawn: more than one chip (Glide reads
-** the first chip's counter, which in SLI sees every other band of lines: a small object could read 0) and a query
-** during which lines, points or triangles were drawn in software (g_queryUncounted, set by the hardware pickers;
-** software pixels pass no counter). ---- */
+** the old one, every pixel of the viewport passed, so what a game tests is drawn: chips that share the pixels (AA
+** across two or four chips) and a query during which lines, points or triangles were drawn in software
+** (g_queryUncounted, set by the hardware pickers; software pixels pass no counter).  In SLI each chip counts its own
+** bands of lines: the result is the sum, the first chip's through Glide, the others' read from their registers
+** (wglGlideSliCounters). ---- */
 static GLubyte *s_queries;              /* by name: 0 free, 1 generated, 2 used */
 static GLuint *s_queryResults;          /* by name */
 static GLuint s_querySlots, s_currentQuery;
 GLint g_queryUncounted;
+static volatile FxU32 *s_queryOthers[3];     /* the other chips' fbiPixelsOut in SLI */
+static GLint s_queryOtherCount;
+GLint wglGlideSliCounters(volatile FxU32 **regs, GLint max);
 
 static void APIENTRY newer_GenQueries(GLsizei n, GLuint *names)
 {
@@ -938,9 +942,10 @@ static void APIENTRY newer_BeginQuery(GLenum target, GLuint name)
     }
     s_queries[name] = 2;
     s_currentQuery = name;
+    s_queryOtherCount = wglGlideSliCounters(s_queryOthers, 3);   /* 0 with one chip; one escape a query in SLI */
     /* the pickers set it again for software primitives drawn from now on; these are the ones in force */
     g_queryUncounted = gc->hwcx.swRendering || gc->hwcx.swTriangles || gc->hwcx.swLines || gc->hwcx.swPoints ||
-                       grGetInteger(GR_NUM_FB) > 1;
+                       s_queryOtherCount < 0;
     if (!g_queryUncounted)
         grReset(GR_STATS_PIXELS);
 }
@@ -953,7 +958,11 @@ static void APIENTRY newer_EndQuery(GLenum target)
         FxI32 out = 0;
         grFinish();
         if (grGet(GR_STATS_PIXELS_OUT, 4, &out) == 4) {
-            s_queryResults[s_currentQuery] = (GLuint)out & 0xffffff;
+            GLuint sum = (GLuint)out & 0xffffff;
+            GLint i;
+            for (i = 0; i < s_queryOtherCount; i++)       /* grFinish waited for every chip (Glide's status) */
+                sum += *s_queryOthers[i] & 0xffffff;
+            s_queryResults[s_currentQuery] = sum;
             s_currentQuery = 0;
             return;
         }

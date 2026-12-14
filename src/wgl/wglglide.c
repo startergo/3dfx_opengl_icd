@@ -45,6 +45,53 @@ static __inline void wglDisplayNotify(int code)        /* inlined into both call
     ReleaseDC(NULL, hdc);
     ICD_T("ExtEscape (3df5 open / 3df6 close) code", code); ICD_T("  out", out);
 }
+/* (new) the pixel counters of the other chips in SLI, for occlusion queries.  Glide's grGet(GR_STATS_PIXELS_OUT) reads
+** the first chip's fbiPixelsOut, which in SLI counts its own bands of lines only.  The display driver hands out each
+** chip's register mapping as Glide asks for it (ExtEscape 0x3df3 HWCEXT_GET_SLAVE_REGS, minihwc.c): the fourth of the
+** slave's mappings is its 3D registers (minihwc.c's slaveSstBase), fbiPixelsOut at 0x15c.  SLI or not is the first
+** chip's cfgSliLfbCtrl (PCI 0x8c, HWCEXT_PCI_OP): its render mask is 0 when the chips share the pixels instead (AA),
+** which this does not count.  Returns the number of counters put in regs (the other chips), or -1: not counted (the
+** caller then answers "visible"). */
+typedef struct { FxU32 contextID, which, opt[14]; } WglHwcReq;    /* hwcExtRequest_t: 64 bytes (VC6) */
+typedef struct { FxI32 resStatus; FxU32 opt[10]; } WglHwcRes;     /* hwcExtResult_t: 44 bytes */
+static GLboolean wglHwc(FxU32 which, FxU32 a, FxU32 b, FxU32 c, WglHwcRes *res)
+{
+    WglHwcReq q;
+    HDC hdc = GetDC(NULL);
+    int rc;
+    memset(&q, 0, sizeof q);
+    memset(res, 0, sizeof *res);
+    q.which = which;
+    q.opt[0] = a;
+    q.opt[1] = b;
+    q.opt[2] = c;
+    rc = ExtEscape(hdc, 0x3df3, sizeof q, (LPCSTR)&q, sizeof *res, (LPSTR)res);
+    ReleaseDC(NULL, hdc);
+    return (GLboolean)(rc > 0 && res->resStatus == 1);
+}
+GLint wglGlideSliCounters(volatile FxU32 **regs, GLint max)
+{
+    static volatile FxU32 *s_slave[3];
+    static GLint s_slaves = -2;                 /* -2 not asked yet */
+    WglHwcRes res;
+    GLint chips = grGetInteger(GR_NUM_FB), i;
+    if (chips <= 1) return 0;
+    if (!wglHwc(0x18 /* HWCEXT_PCI_OP */, 0, 0 /* READ */, 0x8c, &res) || (res.opt[0] & 0xff) == 0) return -1;
+    if (s_slaves == -2) {
+        s_slaves = 0;
+        for (i = 1; i < chips && i <= 3; i++) {
+            if (!wglHwc(0x19 /* HWCEXT_GET_SLAVE_REGS */, (FxU32)i, 0, 0, &res) || res.opt[3] == 0) {
+                s_slaves = -1;
+                break;
+            }
+            s_slave[s_slaves++] = (volatile FxU32 *)(res.opt[3] + 0x15c);
+        }
+        ICD_T("wglGlideSliCounters slaves", s_slaves);
+    }
+    if (s_slaves < 0 || s_slaves != chips - 1 || s_slaves > max) return -1;
+    for (i = 0; i < s_slaves; i++) regs[i] = s_slave[i];
+    return s_slaves;
+}
 /* 69014c70 -- wglDisplayNotifyOpen: tell the display driver the Glide window opened (ExtEscape 0x3df5) */
 void wglDisplayNotifyOpen(void)  { wglDisplayNotify(0x3df5); }     /* 69014c70 */
 /* 69014cc0 -- wglDisplayNotifyClose: tell the display driver the Glide window closed (ExtEscape 0x3df6) */
