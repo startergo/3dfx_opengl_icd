@@ -368,6 +368,27 @@ static void page_readback(void)
             check(nearc(px, 255, 255, 255, fbtol()), "round %d: lit quad (%d %d %d)", pass + 1, px[0], px[1], px[2]);
         }
     }
+    {   /* glDrawElements with GLushort indices, and as a GLubyte strip: the driver turns both into a GLuint list */
+        static const GLfloat verts[4][2] = { {0, 0}, {40, 0}, {40, 40}, {0, 40} };
+        static const GLushort idx16[6] = { 0, 1, 2, 0, 2, 3 };
+        static const GLubyte strip[4] = { 0, 1, 3, 2 };
+        int yy = y - 160;
+
+        glEnableClientState(GL_VERTEX_ARRAY);
+        glVertexPointer(2, GL_FLOAT, 0, verts);
+        glPushMatrix(); glTranslatef(10, (float)yy, 0);
+        glColor3f(0, 1, 0);
+        glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, idx16);
+        glTranslatef(50, 0, 0);
+        glColor3f(0, 0, 1);
+        glDrawElements(GL_TRIANGLE_STRIP, 4, GL_UNSIGNED_BYTE, strip);
+        glPopMatrix();
+        glDisableClientState(GL_VERTEX_ARRAY);
+        readpx(30, yy + 20, px);
+        check(nearc(px, 0, 255, 0, fbtol()), "glDrawElements, GLushort triangles (%d %d %d)", px[0], px[1], px[2]);
+        readpx(80, yy + 20, px);
+        check(nearc(px, 0, 0, 255, fbtol()), "glDrawElements, GLubyte strip (%d %d %d)", px[0], px[1], px[2]);
+    }
     {   /* an RGB texture has alpha 1 whatever the pixels carry (a video frame drawn with blending) */
         GLubyte texel[4 * 4 * 4];
         GLuint tex;

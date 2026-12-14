@@ -355,6 +355,8 @@ void __stdcall __glsstim_DrawElements(GLenum mode, GLsizei count,
     GLint convert;
     const GLuint *ip;
     const GLvoid *userIndices = indices;    /* (the generic one below does its own buffer-object lookup) */
+    GLenum userMode = mode, userType = type; /* ... and its own conversion, so it gets what the caller gave */
+    GLsizei userCount = count;
     __GLcontext *gc = __glCurrentGC();
 
     indices = __glBufElements(indices);
@@ -511,7 +513,12 @@ done:
             tmp[2].window.z = v2->window.z;
         }
     } else {
-        ((void (__stdcall *)(GLenum, GLsizei, GLenum, const GLvoid *))__glim_DrawElements)(mode, count, type, userIndices);
+        /* fix: the caller's mode, count and type with the caller's pointer.  After the conversion above they said
+        ** GL_TRIANGLES / GL_UNSIGNED_INT for the converted list while the pointer is still the caller's: a GLushort
+        ** list read as GLuint indices, beyond its end, and the vertex cache filled up to a garbage maximum (gltest
+        ** glDrawRangeElements with GLushort indices: an access violation in the generated fill) */
+        ((void (__stdcall *)(GLenum, GLsizei, GLenum, const GLvoid *))__glim_DrawElements)(userMode, userCount, userType,
+                                                                                           userIndices);
     }
 }
 
