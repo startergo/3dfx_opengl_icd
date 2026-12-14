@@ -1469,8 +1469,9 @@ static void page_gl15(void)
         getQueryiv(0x8914, 0x8864 /* GL_QUERY_COUNTER_BITS */, v);
         getQueryObjectuiv(query, 0x8867 /* GL_QUERY_RESULT_AVAILABLE */, (GLuint *)&v[1]);
         getQueryObjectuiv(query, 0x8866 /* GL_QUERY_RESULT */, &samples);
-        check(*e == 0 && *glerr() == 0 && query != 0 && samples > 0,
-              "occlusion query of a visible 40 x 40 quad: %u samples (counter bits %d) %s", samples, v[0], e);
+        check(*e == 0 && *glerr() == 0 && query != 0 && samples >= 1520 && samples <= 1680,
+              "occlusion query of a visible 40 x 40 quad: %u samples, about 1600 (counter bits %d) %s", samples, v[0],
+              e);
         /* a quad behind a nearer one: 0 from a driver that counts, not 0 from one that only accepts queries */
         glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS);
         glClear(GL_DEPTH_BUFFER_BIT);
@@ -1482,7 +1483,17 @@ static void page_gl15(void)
         endQuery(0x8914);
         glDisable(GL_DEPTH_TEST);
         samples = 12345; getQueryObjectuiv(query, 0x8866, &samples);
-        info("  a hidden quad: %u samples (0 = really counted; the 3dfx ICD says visible)", samples);
+        check(samples == 0, "occlusion query of a hidden quad: %u samples (0; more than one chip says visible)", samples);
+        /* the usual way: colour writes off, the depth test on - the pixels count all the same */
+        glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        beginQuery(0x8914, query);
+        glBegin(GL_QUADS); glVertex3f(60, (float)y, 0.5f); glVertex3f(100, (float)y, 0.5f);
+        glVertex3f(100, (float)y + 20, 0.5f); glVertex3f(60, (float)y + 20, 0.5f); glEnd();
+        endQuery(0x8914);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glDisable(GL_DEPTH_TEST); glDepthFunc(GL_LESS);
+        samples = 12345; getQueryObjectuiv(query, 0x8866, &samples);
+        check(samples >= 760 && samples <= 840,
+              "occlusion query with colour writes off: %u samples, about 800", samples);
         /* shadow compare functions other than LEQUAL / GEQUAL are accepted */
         glTexParameteri(GL_TEXTURE_2D, 0x884D /* GL_TEXTURE_COMPARE_FUNC */, GL_GREATER);
         check(*glerr() == 0, "GL_TEXTURE_COMPARE_FUNC takes GL_GREATER (1.5 shadow functions)");

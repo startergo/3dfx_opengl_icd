@@ -12,8 +12,8 @@
 **   CPU        transpose matrices, glMultiDraw*, glWindowPos*, GL_GENERATE_MIPMAP, buffer objects (1.5)
 **   accepted   state that is kept for glGet / glIsEnabled but not drawn: cube maps, GL_CLAMP_TO_BORDER (drawn as
 **              clamp to edge), sample coverage, DOT3 combine (SUBTRACT too without the combine extension), the blend colour (nearest plain factor),
-**              GL_MIN / GL_MAX blending (drawn as add), the secondary colour, depth textures (as luminance),
-**              occlusion queries (1.5: everything counts as visible)
+**              GL_MIN / GL_MAX blending (drawn as add), the secondary colour, depth textures (as luminance)
+**   chip       occlusion queries (1.5): its pixel counter, or everything visible where the counter misses pixels
 ** The kept state is one set for the process, not per context.
 */
 #include "wglpriv.h"
@@ -850,11 +850,18 @@ static void APIENTRY newer_GetBufferPointerv(GLenum target, GLenum pname, GLvoid
     *v = b->mapped ? b->data : NULL;
 }
 
-/* ---- occlusion queries (1.5): accepted.  Nothing is counted: a finished query says every pixel of the viewport
-** passed, so what a game tests this way is always drawn.  (The chip does count pixels, but Glide reads the counters
-** of the first chip only, which in SLI sees every other band of lines; a small object could then read 0.) ---- */
+/* ---- occlusion queries (1.5): GL_SAMPLES_PASSED is the chip's fbiPixelsOut, the pixels that passed the chroma,
+** alpha, stencil and depth tests, written or not (a colour mask off still counts).  glBeginQuery clears the counters
+** through the command FIFO (grReset: nopCMD, in order with the drawing, no wait); glEndQuery waits for the chip
+** (grFinish) and reads the counter: one wait a query.  The counter has 24 bits.  Where it misses pixels the result is
+** the old one, every pixel of the viewport passed, so what a game tests is drawn: more than one chip (Glide reads
+** the first chip's counter, which in SLI sees every other band of lines: a small object could read 0) and a query
+** during which lines, points or triangles were drawn in software (g_queryUncounted, set by the hardware pickers;
+** software pixels pass no counter). ---- */
 static GLubyte *s_queries;              /* by name: 0 free, 1 generated, 2 used */
-static GLuint s_querySlots, s_currentQuery, s_queryResult;
+static GLuint *s_queryResults;          /* by name */
+static GLuint s_querySlots, s_currentQuery;
+GLint g_queryUncounted;
 
 static void APIENTRY newer_GenQueries(GLsizei n, GLuint *names)
 {
@@ -865,13 +872,18 @@ static void APIENTRY newer_GenQueries(GLsizei n, GLuint *names)
         while (q < s_querySlots && s_queries[q] != 0) q++;
         if (q >= s_querySlots) {
             GLuint m = s_querySlots ? s_querySlots * 2 : 64;
-            GLubyte *t = (GLubyte *)realloc(s_queries, m);
+            GLuint *r = (GLuint *)realloc(s_queryResults, m * sizeof *r);
+            GLubyte *t;
+            if (r == NULL) { __glSetError(GL_OUT_OF_MEMORY); names[i] = 0; continue; }
+            s_queryResults = r;
+            t = (GLubyte *)realloc(s_queries, m);
             if (t == NULL) { __glSetError(GL_OUT_OF_MEMORY); names[i] = 0; continue; }
             memset(t + s_querySlots, 0, m - s_querySlots);
             s_queries = t;
             s_querySlots = m;
         }
         s_queries[q] = 1;
+        s_queryResults[q] = 0;
         names[i] = q;
     }
 }
@@ -889,6 +901,7 @@ static GLboolean APIENTRY newer_IsQuery(GLuint name)
 }
 static void APIENTRY newer_BeginQuery(GLenum target, GLuint name)
 {
+    __GLcontext *gc = __glCurrentGC();
     if (target != 0x8914) { __glSetError(GL_INVALID_ENUM); return; }    /* GL_SAMPLES_PASSED */
     if (name == 0 || name >= s_querySlots || s_queries[name] == 0 || s_currentQuery != 0) {
         __glSetError(GL_INVALID_OPERATION);
@@ -896,21 +909,35 @@ static void APIENTRY newer_BeginQuery(GLenum target, GLuint name)
     }
     s_queries[name] = 2;
     s_currentQuery = name;
+    /* the pickers set it again for software primitives drawn from now on; these are the ones in force */
+    g_queryUncounted = gc->hwcx.swRendering || gc->hwcx.swTriangles || gc->hwcx.swLines || gc->hwcx.swPoints ||
+                       grGetInteger(GR_NUM_FB) > 1;
+    if (!g_queryUncounted)
+        grReset(GR_STATS_PIXELS);
 }
 static void APIENTRY newer_EndQuery(GLenum target)
 {
     __GLcontext *gc = __glCurrentGC();
     if (target != 0x8914) { __glSetError(GL_INVALID_ENUM); return; }
     if (s_currentQuery == 0) { __glSetError(GL_INVALID_OPERATION); return; }
-    s_queryResult = (GLuint)(gc->state.viewport.width * gc->state.viewport.height);
-    if (s_queryResult == 0) s_queryResult = 1;
+    if (!g_queryUncounted) {
+        FxI32 out = 0;
+        grFinish();
+        if (grGet(GR_STATS_PIXELS_OUT, 4, &out) == 4) {
+            s_queryResults[s_currentQuery] = (GLuint)out & 0xffffff;
+            s_currentQuery = 0;
+            return;
+        }
+    }
+    s_queryResults[s_currentQuery] = (GLuint)(gc->state.viewport.width * gc->state.viewport.height);
+    if (s_queryResults[s_currentQuery] == 0) s_queryResults[s_currentQuery] = 1;
     s_currentQuery = 0;
 }
 static void APIENTRY newer_GetQueryiv(GLenum target, GLenum pname, GLint *v)
 {
     if (target != 0x8914) { __glSetError(GL_INVALID_ENUM); return; }
     switch (pname) {
-      case 0x8864: *v = 32; break;                  /* GL_QUERY_COUNTER_BITS */
+      case 0x8864: *v = 24; break;                  /* GL_QUERY_COUNTER_BITS: the chip's counter */
       case 0x8865: *v = s_currentQuery; break;      /* GL_CURRENT_QUERY */
       default: __glSetError(GL_INVALID_ENUM); break;
     }
@@ -922,7 +949,7 @@ static void APIENTRY newer_GetQueryObjectuiv(GLuint name, GLenum pname, GLuint *
         return;
     }
     switch (pname) {
-      case 0x8866: *v = s_queryResult; break;       /* GL_QUERY_RESULT */
+      case 0x8866: *v = s_queryResults[name]; break;    /* GL_QUERY_RESULT */
       case 0x8867: *v = GL_TRUE; break;             /* GL_QUERY_RESULT_AVAILABLE */
       default: __glSetError(GL_INVALID_ENUM); break;
     }

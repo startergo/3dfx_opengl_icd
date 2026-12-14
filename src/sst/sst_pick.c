@@ -192,6 +192,7 @@ software:
     CALL1(__glGenericPickLineProcs, gc);
     gc->procs.renderTrianglePolygonModeLine = (__GLproc)__glRenderTriangleLineLock;
     gc->hwcx.swLines = 1;
+    g_queryUncounted = 1;       /* software pixels pass no counter: a running occlusion query says visible */
 }
 
 /* 690163f0 (size 405): hwPickPointProcs: pickPointProcs of the hardware path: Glide points unless the state needs the
@@ -239,6 +240,7 @@ software:
     CALL1(__glGenericPickPointProcs, gc);
     gc->procs.renderTrianglePolygonModePoint = (__GLproc)__glRenderPointModeTriangle;
     gc->hwcx.swPoints = 1;
+    g_queryUncounted = 1;
 }
 
 /* 690193b0 (size 1245) -- __glSSTGenericPickTextureProcs: __glGenericPickTextureProcs of the hardware path (the
@@ -550,6 +552,7 @@ void __fastcall hwPickTriangleProcs(__GLcontext *gc)
 software:
     ((void (__fastcall *)(__GLcontext *))__glGenericPickTriangleProcs)(gc);
     gc->hwcx.swTriangles = 1;
+    g_queryUncounted = 1;
 }
 
 /* 69019c30 (size 274) -- hwPickVertexArrayProcs: the vertex-array procs of the hardware path (vertexArray.flags,
